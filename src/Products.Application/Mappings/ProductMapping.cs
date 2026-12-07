@@ -17,7 +17,7 @@ public static class ProductMapping
         };
     }
 
-    public static  ProductResponseDto ToResponseDto(this Product product)
+    public static ProductResponseDto ToResponseDto(this Product product)
     {
         return new ProductResponseDto
         {

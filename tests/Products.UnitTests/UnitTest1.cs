@@ -94,55 +94,55 @@ public class ProductServiceTests
     }
 
 
-[Fact]
-public async Task CreateAsync_WhenStockQuantityIsNegative_ThrowsArgumentException()
-{
-    // Arrange
-    var product = new Product
+    [Fact]
+    public async Task CreateAsync_WhenStockQuantityIsNegative_ThrowsArgumentException()
     {
-        Name = "Keyboard",
-        Price = 89.99m,
-        StockQuantity = -5
-    };
+        // Arrange
+        var product = new Product
+        {
+            Name = "Keyboard",
+            Price = 89.99m,
+            StockQuantity = -5
+        };
 
-    // Act & Assert
-    await Assert.ThrowsAsync<ArgumentException>(
-        () => _productService.CreateAsync(product));
+        // Act & Assert
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _productService.CreateAsync(product));
 
-    _repositoryMock.Verify(
-        repository => repository.AddAsync(
-            It.IsAny<Product>()),
-        Times.Never);
-}
+        _repositoryMock.Verify(
+            repository => repository.AddAsync(
+                It.IsAny<Product>()),
+            Times.Never);
+    }
 
-[Fact]
-public async Task GetByIdAsync_WhenProductExists_ReturnsProduct()
-{
-    // Arrange
-    var product = new Product
+    [Fact]
+    public async Task GetByIdAsync_WhenProductExists_ReturnsProduct()
     {
-        Id = 1,
-        Name = "Laptop",
-        Price = 1299.99m,
-        StockQuantity = 10
-    };
+        // Arrange
+        var product = new Product
+        {
+            Id = 1,
+            Name = "Laptop",
+            Price = 1299.99m,
+            StockQuantity = 10
+        };
 
-    _repositoryMock
-        .Setup(repository => repository.GetByIdAsync(1))
-        .ReturnsAsync(product);
+        _repositoryMock
+            .Setup(repository => repository.GetByIdAsync(1))
+            .ReturnsAsync(product);
 
-    // Act
-    var result = await _productService.GetByIdAsync(1);
+        // Act
+        var result = await _productService.GetByIdAsync(1);
 
-    // Assert
-    Assert.NotNull(result);
-    Assert.Equal(1, result.Id);
-    Assert.Equal("Laptop", result.Name);
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(1, result.Id);
+        Assert.Equal("Laptop", result.Name);
 
-    _repositoryMock.Verify(
-        repository => repository.GetByIdAsync(1),
-        Times.Once);
-}
+        _repositoryMock.Verify(
+            repository => repository.GetByIdAsync(1),
+            Times.Once);
+    }
 
     [Fact]
     public async Task GetByIdAsync_WhenProductDoesNotExist_ReturnsNull()
@@ -163,11 +163,11 @@ public async Task GetByIdAsync_WhenProductExists_ReturnsProduct()
             Times.Once);
     }
 
-[Fact]
-public async Task GetAllAsync_ReturnsAllProducts()
-{
-    // Arrange
-    var products = new List<Product>
+    [Fact]
+    public async Task GetAllAsync_ReturnsAllProducts()
+    {
+        // Arrange
+        var products = new List<Product>
     {
         new()
         {
@@ -185,111 +185,111 @@ public async Task GetAllAsync_ReturnsAllProducts()
         }
     };
 
-    _repositoryMock
-        .Setup(repository => repository.GetAllAsync())
-        .ReturnsAsync(products);
+        _repositoryMock
+            .Setup(repository => repository.GetAllAsync())
+            .ReturnsAsync(products);
 
-    // Act
-    var result = await _productService.GetAllAsync();
+        // Act
+        var result = await _productService.GetAllAsync();
 
-    // Assert
-    Assert.NotNull(result);
-    Assert.Equal(2, result.Count);
-    Assert.Equal("Laptop", result[0].Name);
-    Assert.Equal("Keyboard", result[1].Name);
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(2, result.Count);
+        Assert.Equal("Laptop", result[0].Name);
+        Assert.Equal("Keyboard", result[1].Name);
 
-    _repositoryMock.Verify(
-        repository => repository.GetAllAsync(),
-        Times.Once);
-}
+        _repositoryMock.Verify(
+            repository => repository.GetAllAsync(),
+            Times.Once);
+    }
 
 
-[Fact]
-public async Task UpdateAsync_WhenProductIsValid_CallsRepositoryUpdate()
-{
-    // Arrange
-    var product = new Product
+    [Fact]
+    public async Task UpdateAsync_WhenProductIsValid_CallsRepositoryUpdate()
     {
-        Id = 1,
-        Name = "Laptop",
-        Description = "Updated laptop",
-        Price = 1399.99m,
-        StockQuantity = 15
-    };
+        // Arrange
+        var product = new Product
+        {
+            Id = 1,
+            Name = "Laptop",
+            Description = "Updated laptop",
+            Price = 1399.99m,
+            StockQuantity = 15
+        };
 
-    // Act
-    await _productService.UpdateAsync(product);
+        // Act
+        await _productService.UpdateAsync(product);
 
-    // Assert
-    _repositoryMock.Verify(
-        repository => repository.UpdateAsync(
-            It.Is<Product>(p =>
-                p.Id == 1 &&
-                p.Name == "Laptop" &&
-                p.Price == 1399.99m &&
-                p.StockQuantity == 15)),
-        Times.Once);
-}
+        // Assert
+        _repositoryMock.Verify(
+            repository => repository.UpdateAsync(
+                It.Is<Product>(p =>
+                    p.Id == 1 &&
+                    p.Name == "Laptop" &&
+                    p.Price == 1399.99m &&
+                    p.StockQuantity == 15)),
+            Times.Once);
+    }
 
-[Fact]
-public async Task DeleteAsync_CallsRepositoryDelete()
-{
-    // Arrange
-    const int productId = 1;
-
-    // Act
-    await _productService.DeleteAsync(productId);
-
-    // Assert
-    _repositoryMock.Verify(
-        repository => repository.DeleteAsync(productId),
-        Times.Once);
-}
-
-[Fact]
-public async Task UpdateAsync_WhenPriceIsNegative_ThrowsArgumentException()
-{
-    // Arrange
-    var product = new Product
+    [Fact]
+    public async Task DeleteAsync_CallsRepositoryDelete()
     {
-        Id = 1,
-        Name = "Laptop",
-        Price = -100,
-        StockQuantity = 10
-    };
+        // Arrange
+        const int productId = 1;
 
-    // Act & Assert
-    await Assert.ThrowsAsync<ArgumentException>(
-        () => _productService.UpdateAsync(product));
+        // Act
+        await _productService.DeleteAsync(productId);
 
-    // Verify repository was never called
-    _repositoryMock.Verify(
-        repository => repository.UpdateAsync(
-            It.IsAny<Product>()),
-        Times.Never);
-}
+        // Assert
+        _repositoryMock.Verify(
+            repository => repository.DeleteAsync(productId),
+            Times.Once);
+    }
 
-[Fact]
-public async Task UpdateAsync_WhenStockQuantityIsNegative_ThrowsArgumentException()
-{
-    // Arrange
-    var product = new Product
+    [Fact]
+    public async Task UpdateAsync_WhenPriceIsNegative_ThrowsArgumentException()
     {
-        Id = 1,
-        Name = "Laptop",
-        Price = 1299.99m,
-        StockQuantity = -5
-    };
+        // Arrange
+        var product = new Product
+        {
+            Id = 1,
+            Name = "Laptop",
+            Price = -100,
+            StockQuantity = 10
+        };
 
-    // Act & Assert
-    await Assert.ThrowsAsync<ArgumentException>(
-        () => _productService.UpdateAsync(product));
+        // Act & Assert
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _productService.UpdateAsync(product));
 
-    // Verify repository was never called
-    _repositoryMock.Verify(
-        repository => repository.UpdateAsync(
-            It.IsAny<Product>()),
-        Times.Never);
-}
+        // Verify repository was never called
+        _repositoryMock.Verify(
+            repository => repository.UpdateAsync(
+                It.IsAny<Product>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_WhenStockQuantityIsNegative_ThrowsArgumentException()
+    {
+        // Arrange
+        var product = new Product
+        {
+            Id = 1,
+            Name = "Laptop",
+            Price = 1299.99m,
+            StockQuantity = -5
+        };
+
+        // Act & Assert
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _productService.UpdateAsync(product));
+
+        // Verify repository was never called
+        _repositoryMock.Verify(
+            repository => repository.UpdateAsync(
+                It.IsAny<Product>()),
+            Times.Never);
+    }
 
 }

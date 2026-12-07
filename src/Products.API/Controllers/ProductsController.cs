@@ -84,20 +84,20 @@ public class ProductsController : ControllerBase
     }
 
 
-[HttpDelete("{id:int}")]
-public async Task<IActionResult> Delete(int id)
-{
-    var existingProduct = await _productService.GetByIdAsync(id);
-
-    if (existingProduct is null)
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int id)
     {
-        return NotFound();
+        var existingProduct = await _productService.GetByIdAsync(id);
+
+        if (existingProduct is null)
+        {
+            return NotFound();
+        }
+
+        await _productService.DeleteAsync(id);
+
+        return NoContent();
     }
-
-    await _productService.DeleteAsync(id);
-
-    return NoContent();
-}
 
 
 }
