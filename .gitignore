@@ -30,3 +30,7 @@ appsettings.Development.json
 # OS files
 .DS_Store
 Thumbs.db
+
+# Code coverage results
+**/coverage/
+**/TestResults/

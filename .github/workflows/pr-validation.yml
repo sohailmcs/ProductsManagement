@@ -1,0 +1,214 @@
+
+name: PR Validation
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+env:
+  DOTNET_VERSION: '10.0.404'
+  BUILD_CONFIGURATION: Release
+  SOLUTION_PATH: ProductsManagement.slnx
+  TEST_PROJECT_PATH: tests/Products.UnitTests/Products.UnitTests.csproj
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build_test:
+    name: Build and test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          cache: true
+          cache-dependency-path: |
+            **/*.csproj
+            **/*.props
+            **/*.targets
+            global.json
+
+      - name: Restore
+        run: dotnet restore ${{ env.SOLUTION_PATH }}
+
+      - name: Build
+        run: dotnet build ${{ env.SOLUTION_PATH }} --configuration ${{ env.BUILD_CONFIGURATION }} --no-restore
+
+      - name: Test
+        run: >-
+          dotnet test ${{ env.TEST_PROJECT_PATH }}
+          --configuration ${{ env.BUILD_CONFIGURATION }}
+          --no-build
+          --no-restore
+          /p:CollectCoverage=true
+          /p:CoverletOutputFormat=cobertura
+          /p:Threshold=80
+          /p:ThresholdType=line
+          /p:ThresholdStat=total
+          /p:CoverletOutput=${{ github.workspace }}/TestResults/coverage/
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: TestResults/coverage/coverage.cobertura.xml
+          if-no-files-found: warn
+
+  formatting_check:
+    name: Formatting check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore ${{ env.SOLUTION_PATH }}
+
+      - name: Verify formatting
+        run: dotnet format ${{ env.SOLUTION_PATH }} --verify-no-changes --no-restore
+
+  pr_summary:
+    name: PR summary comment
+    runs-on: ubuntu-latest
+
+    needs:
+      - build_test
+      - formatting_check
+
+    if: always()
+
+    steps:
+      - name: Post PR summary comment
+        uses: actions/github-script@v7
+        env:
+          BUILD_TEST_RESULT: ${{ needs.build_test.result }}
+          FORMATTING_RESULT: ${{ needs.formatting_check.result }}
+
+        with:
+          script: |
+            const pullRequest = context.payload.pull_request;
+            const commits = await github.paginate(
+              github.rest.pulls.listCommits,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pullRequest.number,
+                per_page: 100,
+              }
+            );
+
+            const title = pullRequest.title || '(no PR title)';
+            const commitMessages = commits.map(({ commit }) => commit.message || '');
+            const evidence = [title, ...commitMessages].join('\n');
+            const entries = [title, ...commitMessages];
+
+            const highRiskPattern = /\b(breaking(?:\s+change)?|security|authentication|authorization|migration|database|schema|data\s+loss|secrets?|production|deployment)\b/i;
+            const lowRiskPattern = /\b(documentation|docs?|tests?|format(?:ting)?|typo|readme)\b/i;
+            const infrastructurePattern = /\b(infra(?:structure)?|workflow|github\s+actions|ci\/cd|pipeline|terraform|bicep|kubernetes|docker|helm|cloud)\b/i;
+
+            let risk;
+            let riskReason;
+
+            if (highRiskPattern.test(evidence)) {
+              risk = 'High';
+              riskReason = 'High-risk terms appear in the PR title or commit messages.';
+            } else if (entries.every((entry) => lowRiskPattern.test(entry))) {
+              risk = 'Low';
+              riskReason = 'All available title and commit-message entries indicate documentation, tests, or formatting.';
+            } else {
+              risk = 'Medium';
+              riskReason = 'The title and commit messages do not provide a clear low- or high-risk signal.';
+            }
+
+            const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
+              '&': '&amp;',
+              '<': '&lt;',
+              '>': '&gt;',
+              '"': '&quot;',
+              "'": '&#39;',
+            })[character]);
+
+            const displayedMessages = commitMessages.slice(0, 50).map((message) => {
+              const firstLine = message.split(/\r?\n/, 1)[0].slice(0, 300);
+              return `<li><pre>${escapeHtml(firstLine || '(empty commit message)')}</pre></li>`;
+            });
+
+            const omittedMessages = commitMessages.length - displayedMessages.length;
+
+            const commitSection = commitMessages.length === 0
+              ? 'No commit messages were returned.'
+              : `<ol>\n${displayedMessages.join('\n')}\n</ol>\n${omittedMessages > 0 ? `Showing 50 of ${commitMessages.length} commit messages.` : ''}`;
+
+            const infrastructureImpact = infrastructurePattern.test(evidence);
+
+            const body = [
+              '<!-- pr-validation-summary -->',
+              '## PR validation summary',
+              '',
+              '### Summary of changes',
+              '**PR title:**',
+              `<pre>${escapeHtml(title)}</pre>`,
+              '',
+              '**Commit messages (first line only):**',
+              commitSection,
+              '',
+              '### Risk assessment',
+              `**${risk}** — ${riskReason} Based only on the PR title and commit messages; file changes are not inferred.`,
+              '',
+              '### Testing considerations',
+              `- Build and tests: **${process.env.BUILD_TEST_RESULT}**`,
+              `- Formatting check: **${process.env.FORMATTING_RESULT}**`,
+              '',
+              '### Infrastructure impact',
+              `**${infrastructureImpact ? 'Yes' : 'No'}** — ${infrastructureImpact ? 'Infrastructure or CI terms appear in the PR title or commit messages.' : 'Infrastructure impact is not indicated by the PR title or commit messages.'}`,
+            ].join('\n');
+
+            const { owner, repo } = context.repo;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pullRequest.number,
+              per_page: 100,
+            });
+
+            const existingComment = comments.find((comment) =>
+              comment.user?.login === 'github-actions[bot]' &&
+              comment.body?.includes('<!-- pr-validation-summary -->')
+            );
+
+            if (existingComment) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existingComment.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pullRequest.number,
+                body,
+              });
+            }
