@@ -1,5 +1,4 @@
-﻿
-using Moq;
+﻿using Moq;
 using Products.Application.Entities;
 using Products.Application.Interfaces;
 using Products.Application.Services;
@@ -18,7 +17,9 @@ public class ProductServiceTests
         _productService = new ProductService(
             _repositoryMock.Object);
     }
-
+    /// <summary>
+    /// Test add prodduct endpints
+    /// </summary>
     [Fact]
     public async Task CreateAsync_WhenNameIsEmpty_ThrowsArgumentException()
     {
@@ -162,6 +163,7 @@ public class ProductServiceTests
             repository => repository.GetByIdAsync(999),
             Times.Once);
     }
+
 
     [Fact]
     public async Task GetAllAsync_ReturnsAllProducts()
