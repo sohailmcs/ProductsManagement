@@ -21,7 +21,7 @@ public class ProductsController : ControllerBase
     }
 
     /// <summary>
-    /// Get all products
+    /// Get all products using this
     /// </summary>
     /// <returns>All product</returns>
     [HttpGet]
