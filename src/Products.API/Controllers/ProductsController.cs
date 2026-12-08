@@ -20,7 +20,10 @@ public class ProductsController : ControllerBase
         _productService = productService;
     }
 
-
+    /// <summary>
+    /// Get all products
+    /// </summary>
+    /// <returns>All product</returns>
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<ProductResponseDto>>> GetAll()
     {
