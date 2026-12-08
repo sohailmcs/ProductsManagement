@@ -167,42 +167,61 @@ jobs:
 
       - name: Validate release notes
         shell: bash
+       
         run: |
           set -euo pipefail
 
           file="release-notes.md"
-          [[ -s "$file" ]] || {
+
+          if [[ ! -s "$file" ]]; then
             echo "::error::Release notes file is missing or empty."
             exit 1
-          }
+          fi
 
-          for heading in Features Fixes Infrastructure "Breaking Changes"; do
-            grep -Fxq "## $heading" "$file" || {
-              echo "::error::Missing heading: $heading"
+          expected_headings=(
+            "## Features"
+            "## Fixes"
+            "## Infrastructure"
+            "## Breaking Changes"
+          )
+
+          mapfile -t actual_headings < <(grep '^## ' "$file" || true)
+
+          if [[ "${#actual_headings[@]}" -ne "${#expected_headings[@]}" ]]; then
+            echo "::error::Expected exactly four section headings."
+            exit 1
+          fi
+
+          for i in "${!expected_headings[@]}"; do
+            if [[ "${actual_headings[$i]}" != "${expected_headings[$i]}" ]]; then
+              echo "::error::Unexpected or incorrectly ordered heading: ${actual_headings[$i]}"
               exit 1
-            }
+            fi
           done
 
-          awk '
-            /^## / {
-              if (section != "" && !has_bullet) {
-                print "::error::Section has no bullet: " section
-                exit 1
+          for heading in "${expected_headings[@]}"; do
+            if ! awk -v heading="$heading" '
+              $0 == heading {
+                in_section = 1
+                found = 1
+                next
               }
-              section = $0
-              has_bullet = 0
-              next
-            }
-            /^- / && section != "" {
-              has_bullet = 1
-            }
-            END {
-              if (section != "" && !has_bullet) {
-                print "::error::Section has no bullet: " section
-                exit 1
+              /^## / && in_section {
+                exit
               }
-            }
-          ' "$file"
+              in_section && /^- / {
+                has_bullet = 1
+              }
+              END {
+                if (!found || !has_bullet) {
+                  exit 1
+                }
+              }
+            ' "$file"; then
+              echo "::error::Section is missing a bullet: $heading"
+              exit 1
+            fi
+          done
 
           echo "Release notes validation passed."
 
@@ -219,6 +238,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
       - name: Download validated release notes
         uses: actions/download-artifact@v4
         with:
