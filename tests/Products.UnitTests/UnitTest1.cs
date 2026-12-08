@@ -18,7 +18,9 @@ public class ProductServiceTests
         _productService = new ProductService(
             _repositoryMock.Object);
     }
-
+/// <summary>
+/// Test add prodduct endpints
+/// </summary>
     [Fact]
     public async Task CreateAsync_WhenNameIsEmpty_ThrowsArgumentException()
     {
