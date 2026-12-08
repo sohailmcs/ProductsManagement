@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+cd "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is not set}"
+
 fail() {
   echo "::error::$1" >&2
   exit 1
