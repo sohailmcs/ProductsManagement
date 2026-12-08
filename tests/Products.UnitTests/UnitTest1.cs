@@ -21,6 +21,9 @@ public class ProductServiceTests
 ///<summary>
 ///Test add prodduct endpints
 ///</summary>
+///<summary>
+///Test add prodduct endpints
+///</summary>
     [Fact]
     public async Task CreateAsync_WhenNameIsEmpty_ThrowsArgumentException()
     {
