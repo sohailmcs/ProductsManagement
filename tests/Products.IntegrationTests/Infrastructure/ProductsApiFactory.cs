@@ -1,7 +1,8 @@
 
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Products.Infrastructure.Persistence;
@@ -14,6 +15,7 @@ public class ProductsApiFactory : WebApplicationFactory<Program>
     {
         builder.ConfigureServices(services =>
         {
+            services.RemoveAll<IDbContextOptionsConfiguration<ProductsDbContext>>();
             services.RemoveAll<DbContextOptions<ProductsDbContext>>();
             services.RemoveAll<ProductsDbContext>();
 

@@ -294,4 +294,77 @@ public class ProductServiceTests
             Times.Never);
     }
 
+    [Fact]
+    public async Task GetLowStockAsync_WhenProductsHaveLowStock_ReturnsMatchingProducts()
+    {
+        // Arrange
+        const int threshold = 5;
+
+        var products = new List<Product>
+        {
+            new()
+            {
+                Id = 1,
+                Name = "Keyboard",
+                StockQuantity = 2
+            },
+            new()
+            {
+                Id = 2,
+                Name = "Mouse",
+                StockQuantity = 3
+            }
+        };
+
+        _repositoryMock
+            .Setup(repository => repository.GetLowStockAsync(threshold))
+            .ReturnsAsync(products);
+
+        // Act
+        var result = await _productService.GetLowStockAsync(threshold);
+
+        // Assert
+        Assert.Equal(2, result.Count);
+        Assert.All(result, product => Assert.True(product.StockQuantity < threshold));
+
+        _repositoryMock.Verify(
+            repository => repository.GetLowStockAsync(threshold),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task GetLowStockAsync_WhenThresholdIsNegative_ThrowsArgumentException()
+    {
+        // Arrange
+        const int threshold = -1;
+
+        // Act & Assert
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _productService.GetLowStockAsync(threshold));
+
+        _repositoryMock.Verify(
+            repository => repository.GetLowStockAsync(It.IsAny<int>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task GetLowStockAsync_WhenNoProductsMatch_ReturnsEmptyList()
+    {
+        // Arrange
+        const int threshold = 5;
+
+        _repositoryMock
+            .Setup(repository => repository.GetLowStockAsync(threshold))
+            .ReturnsAsync(new List<Product>());
+
+        // Act
+        var result = await _productService.GetLowStockAsync(threshold);
+
+        // Assert
+        Assert.Empty(result);
+
+        _repositoryMock.Verify(
+            repository => repository.GetLowStockAsync(threshold),
+            Times.Once);
+    }
 }

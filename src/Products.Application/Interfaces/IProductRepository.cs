@@ -14,4 +14,5 @@ public interface IProductRepository
     Task UpdateAsync(Product product);
 
     Task DeleteAsync(int id);
+    Task<IReadOnlyList<Product>> GetLowStockAsync(int threshold);
 }
