@@ -168,22 +168,22 @@ public class ProductServiceTests
     {
         // Arrange
         var products = new List<Product>
-    {
-        new()
         {
-            Id = 1,
-            Name = "Laptop",
-            Price = 1299.99m,
-            StockQuantity = 10
-        },
-        new()
-        {
-            Id = 2,
-            Name = "Keyboard",
-            Price = 89.99m,
-            StockQuantity = 20
-        }
-    };
+            new()
+            {
+                Id = 1,
+                Name = "Laptop",
+                Price = 1299.99m,
+                StockQuantity = 10
+            },
+            new()
+            {
+                Id = 2,
+                Name = "Keyboard",
+                Price = 89.99m,
+                StockQuantity = 20
+            }
+        };
 
         _repositoryMock
             .Setup(repository => repository.GetAllAsync())
