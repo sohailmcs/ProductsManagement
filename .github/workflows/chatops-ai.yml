@@ -14,8 +14,8 @@ jobs:
   ai-chatops:
     if: github.event.issue.pull_request && contains(github.event.comment.body, '@bot')
     runs-on: ubuntu-latest
-    environment:
-      name: devops-dev
+    # environment:
+    #   name: devops-dev
 
     steps:
       - uses: actions/checkout@v4
