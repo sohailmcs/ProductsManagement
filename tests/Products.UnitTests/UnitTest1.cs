@@ -1,5 +1,4 @@
-﻿
-using Moq;
+﻿using Moq;
 using Products.Application.Entities;
 using Products.Application.Interfaces;
 using Products.Application.Services;
@@ -18,9 +17,9 @@ public class ProductServiceTests
         _productService = new ProductService(
             _repositoryMock.Object);
     }
-/// <summary>
-/// Test add prodduct endpints
-/// </summary>
+    /// <summary>
+    /// Test add prodduct endpints
+    /// </summary>
     [Fact]
     public async Task CreateAsync_WhenNameIsEmpty_ThrowsArgumentException()
     {
@@ -56,7 +55,7 @@ public class ProductServiceTests
             StockQuantity = 20
         };
 
-        _repositoryMock
+        _ = _repositoryMock
             .Setup(repository => repository.AddAsync(product))
             .ReturnsAsync(product);
 
@@ -165,27 +164,28 @@ public class ProductServiceTests
             Times.Once);
     }
 
+
     [Fact]
     public async Task GetAllAsync_ReturnsAllProducts()
     {
         // Arrange
         var products = new List<Product>
-    {
-        new()
         {
-            Id = 1,
-            Name = "Laptop",
-            Price = 1299.99m,
-            StockQuantity = 10
-        },
-        new()
-        {
-            Id = 2,
-            Name = "Keyboard",
-            Price = 89.99m,
-            StockQuantity = 20
-        }
-    };
+            new()
+            {
+                Id = 1,
+                Name = "Laptop",
+                Price = 1299.99m,
+                StockQuantity = 10
+            },
+            new()
+            {
+                Id = 2,
+                Name = "Keyboard",
+                Price = 89.99m,
+                StockQuantity = 20
+            }
+        };
 
         _repositoryMock
             .Setup(repository => repository.GetAllAsync())
