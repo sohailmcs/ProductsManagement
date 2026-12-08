@@ -34,6 +34,7 @@ public class ProductServiceTests
         await Assert.ThrowsAsync<ArgumentException>(
             () => _productService.CreateAsync(product));
 
+        // Verify repository was never called
         _repositoryMock.Verify(
             repository => repository.AddAsync(
                 It.IsAny<Product>()),
@@ -53,7 +54,7 @@ public class ProductServiceTests
             StockQuantity = 20
         };
 
-        _repositoryMock
+        _ = _repositoryMock
             .Setup(repository => repository.AddAsync(product))
             .ReturnsAsync(product);
 
