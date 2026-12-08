@@ -1,0 +1,68 @@
+name: Azure OpenAI Chat Completion
+description: Generate text with Azure OpenAI and write response telemetry.
+
+inputs:
+  endpoint:
+    description: Azure OpenAI resource endpoint.
+    required: true
+  api_key:
+    description: Azure OpenAI API key.
+    required: true
+  deployment:
+    description: Azure OpenAI deployment name.
+    required: true
+  api_version:
+    description: Azure OpenAI API version.
+    required: true
+  system_prompt_file:
+    description: Repository-relative path to the system prompt.
+    required: true
+  user_input_file:
+    description: Repository-relative path to the user input (maximum 25,000 bytes).
+    required: true
+  output_file:
+    description: Repository-relative path for the generated text.
+    required: true
+  temperature:
+    description: Sampling temperature.
+    required: false
+    default: "0.1"
+
+outputs:
+  http_status:
+    description: HTTP status returned by Azure OpenAI.
+    value: ${{ steps.chat-completion.outputs.http_status }}
+  duration_seconds:
+    description: Request duration rounded to whole seconds.
+    value: ${{ steps.chat-completion.outputs.duration_seconds }}
+  total_tokens:
+    description: Total tokens reported by Azure OpenAI.
+    value: ${{ steps.chat-completion.outputs.total_tokens }}
+  prompt_tokens:
+    description: Prompt tokens reported by Azure OpenAI.
+    value: ${{ steps.chat-completion.outputs.prompt_tokens }}
+  completion_tokens:
+    description: Completion tokens reported by Azure OpenAI.
+    value: ${{ steps.chat-completion.outputs.completion_tokens }}
+  prompt_size_bytes:
+    description: System prompt size in bytes.
+    value: ${{ steps.chat-completion.outputs.prompt_size_bytes }}
+  input_size_bytes:
+    description: User input size in bytes.
+    value: ${{ steps.chat-completion.outputs.input_size_bytes }}
+
+runs:
+  using: composite
+  steps:
+    - id: chat-completion
+      shell: bash
+      env:
+        AZURE_OPENAI_ENDPOINT: ${{ inputs.endpoint }}
+        AZURE_OPENAI_API_KEY: ${{ inputs.api_key }}
+        AZURE_OPENAI_DEPLOYMENT: ${{ inputs.deployment }}
+        AZURE_OPENAI_API_VERSION: ${{ inputs.api_version }}
+        SYSTEM_PROMPT_FILE: ${{ inputs.system_prompt_file }}
+        USER_INPUT_FILE: ${{ inputs.user_input_file }}
+        OUTPUT_FILE: ${{ inputs.output_file }}
+        TEMPERATURE: ${{ inputs.temperature }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh"

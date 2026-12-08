@@ -1,0 +1,239 @@
+
+name: AI Release Notes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+env:
+  BUILD_BRANCH: main
+  AZURE_OPENAI_API_VERSION: '2024-02-15-preview'
+
+jobs:
+  collect-metadata:
+    name: Collect merged PR metadata
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Collect merged PRs
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const previousReleases = await github.rest.repos.listReleases({
+              owner,
+              repo,
+              per_page: 100
+            });
+
+            const existingDraft = previousReleases.data.find(r => r.draft);
+            if (existingDraft) {
+            core.setFailed(
+                `Draft release ${existingDraft.tag_name} already exists. ` +
+                `Review, publish, or delete it before generating another release.`
+            );
+            return;
+            }
+
+            const publishedReleases = previousReleases.data
+              .filter(r => !r.draft && !r.prerelease)
+              .sort((a, b) =>
+                new Date(b.published_at || b.created_at) -
+                new Date(a.published_at || a.created_at)
+              );
+
+            const previousReleaseDate = publishedReleases.length
+              ? new Date(publishedReleases[0].published_at ||
+                         publishedReleases[0].created_at)
+              : null;
+
+            const prs = await github.paginate(
+              github.rest.pulls.list,
+              {
+                owner,
+                repo,
+                state: 'closed',
+                base: 'main',
+                per_page: 100
+              }
+            );
+
+            const mergedPRs = prs
+              .filter(pr => pr.merged_at)
+              .filter(pr => !previousReleaseDate ||
+                new Date(pr.merged_at) > previousReleaseDate)
+              .sort((a, b) =>
+                new Date(a.merged_at) - new Date(b.merged_at)
+              );
+
+            const report = {
+              repository: `${owner}/${repo}`,
+              branch: 'main',
+              previous_release_date:
+                previousReleaseDate?.toISOString() || null,
+              generated_at: new Date().toISOString(),
+              pull_requests: mergedPRs.map(pr => ({
+                number: pr.number,
+                title: String(pr.title || '').slice(0, 300),
+                body: String(pr.body || '').slice(0, 3000),
+                merged_at: pr.merged_at,
+                url: pr.html_url
+              }))
+            };
+
+            require('fs').writeFileSync(
+              'release-report.json',
+              JSON.stringify(report, null, 2)
+            );
+
+            core.setOutput('pr_count', String(mergedPRs.length));
+            core.info(`Collected ${mergedPRs.length} merged PR(s).`);
+
+      - name: Upload release input
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-input
+          path: release-report.json
+          if-no-files-found: error
+
+  generate-release-notes:
+    name: Generate AI release notes
+    needs: collect-metadata
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download release input
+        uses: actions/download-artifact@v4
+        with:
+          name: release-input
+
+      - name: Generate release notes with Azure OpenAI
+        id: aoai
+        uses: ./.github/azure-openai-chat
+        with:
+          endpoint: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+          api_key: ${{ secrets.AZURE_OPENAI_API_KEY }}
+          deployment: ${{ secrets.AZURE_OPENAI_DEPLOYMENT }}
+          api_version: ${{ env.AZURE_OPENAI_API_VERSION }}
+          system_prompt_file: ai/prompts/release-notes.prompt.md
+          user_input_file: release-report.json
+          output_file: release-notes.md
+          temperature: '0.1'
+
+      - name: Add generation summary
+        env:
+          HTTP_STATUS: ${{ steps.aoai.outputs.http_status }}
+          DURATION: ${{ steps.aoai.outputs.duration_seconds }}
+          TOTAL_TOKENS: ${{ steps.aoai.outputs.total_tokens }}
+        run: |
+          {
+            echo "## AI Release Notes Generation"
+            echo ""
+            echo "- HTTP status: $HTTP_STATUS"
+            echo "- Duration: $DURATION seconds"
+            echo "- Total tokens: $TOTAL_TOKENS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release output
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-output
+          path: |
+            release-notes.md
+            ai-telemetry.json
+            .aoai.response.json
+          if-no-files-found: error
+
+  validate-release-notes:
+    name: Validate release notes
+    needs: generate-release-notes
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download release output
+        uses: actions/download-artifact@v4
+        with:
+          name: release-output
+
+      - name: Validate release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          file="release-notes.md"
+          [[ -s "$file" ]] || {
+            echo "::error::Release notes file is missing or empty."
+            exit 1
+          }
+
+          for heading in Features Fixes Infrastructure "Breaking Changes"; do
+            grep -Fxq "## $heading" "$file" || {
+              echo "::error::Missing heading: $heading"
+              exit 1
+            }
+          done
+
+          awk '
+            /^## / {
+              if (section != "" && !has_bullet) {
+                print "::error::Section has no bullet: " section
+                exit 1
+              }
+              section = $0
+              has_bullet = 0
+              next
+            }
+            /^- / && section != "" {
+              has_bullet = 1
+            }
+            END {
+              if (section != "" && !has_bullet) {
+                print "::error::Section has no bullet: " section
+                exit 1
+              }
+            }
+          ' "$file"
+
+          echo "Release notes validation passed."
+
+      - name: Upload validated release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: validated-release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish draft GitHub Release
+    needs: validate-release-notes
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download validated release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: validated-release-notes
+
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          tag="v0.1.${GITHUB_RUN_NUMBER}"
+
+          gh release create "$tag" \
+            --title "Release $tag" \
+            --notes-file release-notes.md \
+            --draft \
+            --target main
