@@ -54,4 +54,12 @@ public class ProductRepository : IProductRepository
         _context.Products.Remove(product);
         await _context.SaveChangesAsync();
     }
+
+    public async Task<IReadOnlyList<Product>> GetLowStockAsync(int threshold)
+    {
+        return await _context.Products
+            .AsNoTracking()
+            .Where(p => p.StockQuantity < threshold)
+            .ToListAsync();
+    }
 }

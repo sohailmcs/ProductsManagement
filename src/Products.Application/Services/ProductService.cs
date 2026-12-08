@@ -67,4 +67,14 @@ public class ProductService : IProductService
     {
         await _repository.DeleteAsync(id);
     }
+
+    public async Task<IReadOnlyList<Product>> GetLowStockAsync(int threshold)
+    {
+        if (threshold < 0)
+        {
+            throw new ArgumentException("Stock threshold cannot be negative.");
+        }
+
+        return await _repository.GetLowStockAsync(threshold);
+    }
 }
