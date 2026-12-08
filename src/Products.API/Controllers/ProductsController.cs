@@ -11,7 +11,10 @@ namespace Products.API.Controllers;
 public class ProductsController : ControllerBase
 {
     private readonly IProductService _productService;
-
+    /// <summary>
+    /// dependancy injection
+    /// </summary>
+    /// <param name="productService"></param>
     public ProductsController(IProductService productService)
     {
         _productService = productService;
