@@ -10,6 +10,9 @@ jobs:
   build-and-test:
     name: Build and Unit Tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Checkout source code
@@ -28,3 +31,10 @@ jobs:
 
       - name: Run unit tests
         run: dotnet test tests/Products.UnitTests/Products.UnitTests.csproj --configuration Release --no-build --no-restore
+      
+      - name: Login to Azure using OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}    
