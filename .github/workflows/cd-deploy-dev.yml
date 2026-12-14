@@ -29,16 +29,6 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Deploy CI image to Azure Web App
-        env:
-          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          az webapp config container set \
-            --resource-group rg-productsmanagement-dev \
-            --name web-productsmanagement-dev-87958 \
-            --container-image-name products-management-api:${IMAGE_TAG} \
-            --container-registry-url https://productsmanagementdev.azurecr.io
-
       - name: Ensure managed identity ACR pull
         run: |
           az webapp config set \
@@ -46,6 +36,15 @@ jobs:
             --name web-productsmanagement-dev-87958 \
             --acr-use-identity true \
             --acr-identity "[system]"
+
+      - name: Deploy CI image to Azure Web App
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          az webapp config set \
+            --resource-group rg-productsmanagement-dev \
+            --name web-productsmanagement-dev-87958 \
+            --linux-fx-version "DOCKER|productsmanagementdev.azurecr.io/products-management-api:${IMAGE_TAG}"
 
       - name: Restart Azure Web App
         run: |
