@@ -1,0 +1,59 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890",
+      "templateHash": "2764209886208490874"
+    }
+  },
+  "parameters": {
+    "registryName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the existing Azure Container Registry"
+      }
+    },
+    "githubActionsPrincipalId": {
+      "type": "string",
+      "metadata": {
+        "description": "GitHub Actions Enterprise Application service principal Object ID"
+      }
+    },
+    "webAppPrincipalId": {
+      "type": "string",
+      "metadata": {
+        "description": "Web App system-assigned managed identity principal ID"
+      }
+    }
+  },
+  "variables": {
+    "acrPushRoleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '8311e382-0749-4cb8-b61a-304f252e45ec')]",
+    "acrPullRoleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName'))]",
+      "name": "e49af206-dd87-4f59-b646-05d05b2b9965",
+      "properties": {
+        "roleDefinitionId": "[variables('acrPushRoleDefinitionId')]",
+        "principalId": "[parameters('githubActionsPrincipalId')]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.ContainerRegistry/registries', parameters('registryName'))]",
+      "name": "612c79bf-e2dc-4aee-9b91-93748075e53b",
+      "properties": {
+        "roleDefinitionId": "[variables('acrPullRoleDefinitionId')]",
+        "principalId": "[parameters('webAppPrincipalId')]",
+        "principalType": "ServicePrincipal"
+      }
+    }
+  ]
+}

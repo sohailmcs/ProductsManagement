@@ -8,7 +8,4 @@
     <Project Path="tests/Products.IntegrationTests/Products.IntegrationTests.csproj"/>
     <Project Path="tests/Products.UnitTests/Products.UnitTests.csproj"/>
   </Folder>
-  <Folder Name="/Solution Items/">
-    <File Path="file.txt"/>
-  </Folder>
 </Solution>
