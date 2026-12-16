@@ -13,6 +13,10 @@ permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: products-management-deployment-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
 jobs:
   deploy-dev:
     name: Deploy to Azure Dev
@@ -21,7 +25,7 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
     steps:
       - name: Login to Azure using OIDC
         uses: azure/login@v2
@@ -94,4 +98,85 @@ jobs:
           done
 
           echo "Dev deployment health check failed."
+          exit 1
+
+  deploy-staging:
+    name: Deploy to Azure Staging
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Login to Azure using OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Ensure managed identity ACR pull
+        run: |
+          az webapp config set \
+            --resource-group rg-productsmanagement-staging \
+            --name web-productsmanagement-staging-87958 \
+            --acr-use-identity true \
+            --acr-identity "[system]"
+
+      - name: Promote Dev-tested image to Staging
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          az webapp config set \
+            --resource-group rg-productsmanagement-staging \
+            --name web-productsmanagement-staging-87958 \
+            --linux-fx-version "DOCKER|productsmanagementdev.azurecr.io/products-management-api:${IMAGE_TAG}"
+
+      - name: Restart Staging Web App
+        run: |
+          az webapp restart \
+            --resource-group rg-productsmanagement-staging \
+            --name web-productsmanagement-staging-87958
+
+      - name: Verify promoted image
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          EXPECTED_IMAGE="DOCKER|productsmanagementdev.azurecr.io/products-management-api:${IMAGE_TAG}"
+
+          ACTUAL_IMAGE=$(az webapp config show \
+            --resource-group rg-productsmanagement-staging \
+            --name web-productsmanagement-staging-87958 \
+            --query linuxFxVersion \
+            --output tsv)
+
+          echo "Expected: ${EXPECTED_IMAGE}"
+          echo "Actual:   ${ACTUAL_IMAGE}"
+
+          test "${ACTUAL_IMAGE}" = "${EXPECTED_IMAGE}"
+
+          MANAGED_IDENTITY_PULL=$(az webapp config show \
+            --resource-group rg-productsmanagement-staging \
+            --name web-productsmanagement-staging-87958 \
+            --query acrUseManagedIdentityCreds \
+            --output tsv)
+
+          echo "Managed identity pull: ${MANAGED_IDENTITY_PULL}"
+          test "${MANAGED_IDENTITY_PULL}" = "true"
+
+      - name: Staging HTTP smoke test
+        run: |
+          for attempt in {1..18}; do
+            STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+              https://web-productsmanagement-staging-87958.azurewebsites.net/api/products || true)
+
+            echo "Attempt ${attempt}: HTTP ${STATUS}"
+
+            if [ "${STATUS}" = "200" ]; then
+              echo "Staging deployment health check passed."
+              exit 0
+            fi
+
+            sleep 10
+          done
+
+          echo "Staging deployment health check failed."
           exit 1
