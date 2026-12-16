@@ -1,4 +1,4 @@
-name: Products Management CD - Dev
+name: Products Management CD - Dev and Staging
 
 on:
   workflow_run:
@@ -19,20 +19,65 @@ concurrency:
 
 jobs:
   deploy-dev:
-    name: Deploy to Azure Dev
+    name: Deploy Infrastructure and Application to Dev
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+
     steps:
+      - name: Checkout triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
       - name: Login to Azure using OIDC
         uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify CI image exists in ACR
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          az acr repository show \
+            --name productsmanagementdev \
+            --image "products-management-api:${IMAGE_TAG}" \
+            --query name \
+            --output tsv
+
+      - name: Preview Dev infrastructure changes
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+          SQL_ADMIN_PASSWORD: ${{ secrets.SQL_ADMIN_PASSWORD }}
+        run: |
+          test -n "$SQL_ADMIN_PASSWORD"
+
+          az deployment group what-if \
+            --resource-group rg-productsmanagement-dev \
+            --name "productsmanagement-dev-${GITHUB_RUN_ID}" \
+            --parameters infra/parameters/dev.bicepparam \
+              dockerImage="products-management-api:${IMAGE_TAG}" \
+            --mode Incremental
+
+      - name: Deploy Dev infrastructure
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+          SQL_ADMIN_PASSWORD: ${{ secrets.SQL_ADMIN_PASSWORD }}
+        run: |
+          test -n "$SQL_ADMIN_PASSWORD"
+
+          az deployment group create \
+            --resource-group rg-productsmanagement-dev \
+            --name "productsmanagement-dev-${GITHUB_RUN_ID}" \
+            --parameters infra/parameters/dev.bicepparam \
+              dockerImage="products-management-api:${IMAGE_TAG}" \
+            --mode Incremental
+
       - name: Ensure managed identity ACR pull
         run: |
           az webapp config set \
@@ -81,7 +126,7 @@ jobs:
           echo "Managed identity pull: ${MANAGED_IDENTITY_PULL}"
           test "${MANAGED_IDENTITY_PULL}" = "true"
 
-      - name: HTTP smoke test
+      - name: Dev HTTP smoke test
         run: |
           for attempt in {1..18}; do
             STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
@@ -101,17 +146,61 @@ jobs:
           exit 1
 
   deploy-staging:
-    name: Deploy to Azure Staging
+    name: Deploy Infrastructure and Application to Staging
     needs: deploy-dev
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+
     steps:
+      - name: Checkout triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
       - name: Login to Azure using OIDC
         uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify CI image exists in ACR
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          az acr repository show \
+            --name productsmanagementdev \
+            --image "products-management-api:${IMAGE_TAG}" \
+            --query name \
+            --output tsv
+
+      - name: Preview Staging infrastructure changes
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+          SQL_ADMIN_PASSWORD_STAGING: ${{ secrets.SQL_ADMIN_PASSWORD_STAGING }}
+        run: |
+          test -n "$SQL_ADMIN_PASSWORD_STAGING"
+
+          az deployment group what-if \
+            --resource-group rg-productsmanagement-staging \
+            --name "productsmanagement-staging-${GITHUB_RUN_ID}" \
+            --parameters infra/parameters/staging.bicepparam \
+              dockerImage="products-management-api:${IMAGE_TAG}" \
+            --mode Incremental
+
+      - name: Deploy Staging infrastructure
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+          SQL_ADMIN_PASSWORD_STAGING: ${{ secrets.SQL_ADMIN_PASSWORD_STAGING }}
+        run: |
+          test -n "$SQL_ADMIN_PASSWORD_STAGING"
+
+          az deployment group create \
+            --resource-group rg-productsmanagement-staging \
+            --name "productsmanagement-staging-${GITHUB_RUN_ID}" \
+            --parameters infra/parameters/staging.bicepparam \
+              dockerImage="products-management-api:${IMAGE_TAG}" \
+            --mode Incremental
 
       - name: Ensure managed identity ACR pull
         run: |
