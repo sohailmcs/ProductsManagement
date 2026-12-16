@@ -148,6 +148,8 @@ jobs:
   deploy-staging:
     name: Deploy Infrastructure and Application to Staging
     needs: deploy-dev
+    environment:
+      name: staging
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
