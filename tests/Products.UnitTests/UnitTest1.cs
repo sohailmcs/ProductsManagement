@@ -1,4 +1,4 @@
-﻿using Moq;
+using Moq;
 using Products.Application.Entities;
 using Products.Application.Interfaces;
 using Products.Application.Services;
@@ -356,6 +356,29 @@ public class ProductServiceTests
         _repositoryMock
             .Setup(repository => repository.GetLowStockAsync(threshold))
             .ReturnsAsync(new List<Product>());
+
+        // Act
+        var result = await _productService.GetLowStockAsync(threshold);
+
+        // Assert
+        Assert.Empty(result);
+
+        _repositoryMock.Verify(
+            repository => repository.GetLowStockAsync(threshold),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task GetLowStockAsync_WhenThresholdIsZero_PassesZeroToRepository()
+    {
+        // Arrange
+        const int threshold = 0;
+
+        var products = new List<Product>();
+
+        _repositoryMock
+            .Setup(repository => repository.GetLowStockAsync(threshold))
+            .ReturnsAsync(products);
 
         // Act
         var result = await _productService.GetLowStockAsync(threshold);
