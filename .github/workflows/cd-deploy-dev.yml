@@ -145,13 +145,11 @@ jobs:
           echo "Dev deployment health check failed."
           exit 1
 
-  deploy-staging:
-    name: Deploy Infrastructure and Application to Staging
+  plan-staging:
+    name: Preview Staging Infrastructure Changes
     needs: deploy-dev
-    environment:
-      name: staging
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
 
     steps:
       - name: Checkout triggering commit
@@ -179,6 +177,7 @@ jobs:
       - name: Preview Staging infrastructure changes
         env:
           IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+          TRIGGERING_COMMIT: ${{ github.event.workflow_run.head_sha }}
           SQL_ADMIN_PASSWORD_STAGING: ${{ secrets.SQL_ADMIN_PASSWORD_STAGING }}
         run: |
           test -n "$SQL_ADMIN_PASSWORD_STAGING"
@@ -188,7 +187,105 @@ jobs:
             --name "productsmanagement-staging-${GITHUB_RUN_ID}" \
             --parameters infra/parameters/staging.bicepparam \
               dockerImage="products-management-api:${IMAGE_TAG}" \
-            --mode Incremental
+            --mode Incremental \
+            --no-pretty-print \
+            --output json > staging-whatif.json
+
+      - name: Publish Staging What-If review report
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+          TRIGGERING_COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+
+          with open("staging-whatif.json", encoding="utf-8") as file:
+              result = json.load(file)
+
+          properties = result.get("properties") or {}
+          changes = result.get("changes")
+
+          if changes is None:
+              changes = properties.get("changes")
+
+          if not isinstance(changes, list):
+              raise ValueError("Unexpected Azure What-If JSON structure: changes must be a list.")
+
+          summary = [
+              "# Staging Infrastructure What-If Review",
+              "",
+              "## Deployment details",
+              "",
+              f"- **Commit:** `{os.environ['TRIGGERING_COMMIT']}`",
+              f"- **Docker image:** `products-management-api:{os.environ['IMAGE_TAG']}`",
+              "- **Target resource group:** `rg-productsmanagement-staging`",
+              "- **Deployment mode:** Incremental",
+              "",
+              "## Proposed Azure resource changes",
+              "",
+              "| Change type | Resource ID |",
+              "|---|---|",
+          ]
+
+          if changes:
+              for change in changes:
+                  change_type = change.get("changeType", "Unknown")
+                  resource_id = change.get("resourceId", "Unknown")
+                  summary.append(f"| {change_type} | `{resource_id}` |")
+          else:
+              summary.append("| No resource changes reported | - |")
+
+          summary.extend([
+              "",
+              "> This is a preview, not an actual deployment. Review the proposed changes before approving Staging.",
+              "",
+              "The complete What-If JSON is available in the workflow artifacts."
+          ])
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
+              file.write("\n".join(summary) + "\n")
+          PY
+
+      - name: Upload Staging What-If JSON
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-whatif-${{ github.event.workflow_run.head_sha }}
+          path: staging-whatif.json
+          if-no-files-found: error
+          retention-days: 14
+
+
+  deploy-staging:
+    name: Deploy Infrastructure and Application to Staging
+    needs: plan-staging
+    environment:
+      name: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Login to Azure using OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify CI image exists in ACR
+        env:
+          IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          az acr repository show \
+            --name productsmanagementdev \
+            --image "products-management-api:${IMAGE_TAG}" \
+            --query name \
+            --output tsv
 
       - name: Deploy Staging infrastructure
         env:
