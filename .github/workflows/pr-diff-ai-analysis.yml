@@ -1,0 +1,174 @@
+﻿name: PR Diff AI Analysis
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze-pr-diff:
+    name: Analyze PR Diff
+    runs-on: ubuntu-latest
+
+    outputs:
+      overall_risk: ${{ steps.extract.outputs.overall_risk }}
+      confidence: ${{ steps.extract.outputs.confidence }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build PR diff
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+
+          git diff --unified=3 --minimal HEAD~1...HEAD > artifacts/pr.diff
+
+          if [ ! -s artifacts/pr.diff ]; then
+            echo "No diff detected."
+            exit 1
+          fi
+
+      - name: Run PRCodeQualityAgent
+        shell: bash
+        env:
+          AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+          AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+          AZURE_OPENAI_DEPLOYMENT: ${{ secrets.AZURE_OPENAI_DEPLOYMENT }}
+        run: |
+          set -euo pipefail
+
+          dotnet run --file ai/agents/PRCodeQualityAgent.cs -- ./artifacts/pr.diff \
+            > ./artifacts/pr-analysis.json
+
+          jq -e . ./artifacts/pr-analysis.json > /dev/null
+
+      - name: Extract and validate analysis outputs
+        id: extract
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          overall_risk=$(jq -er '
+            .overallRisk |
+            select(type == "string" and
+              (. == "low" or . == "medium" or . == "high"))
+          ' ./artifacts/pr-analysis.json)
+
+          confidence=$(jq -er '
+            .confidence |
+            select(type == "number" and . >= 0 and . <= 1)
+          ' ./artifacts/pr-analysis.json)
+
+          {
+            echo "overall_risk=$overall_risk"
+            echo "confidence=$confidence"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload analysis artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-diff-ai-analysis
+          path: |
+            artifacts/pr.diff
+            artifacts/pr-analysis.json
+          if-no-files-found: error
+
+      - name: Upsert PR comment
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- pr-diff-ai-analysis -->';
+            const bodyJson = fs.readFileSync('artifacts/pr-analysis.json', 'utf8');
+
+            const body = [
+              marker,
+              '## AI PR Diff Analysis',
+              '',
+              '```json',
+              bodyJson,
+              '```'
+            ].join('\n');
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100
+            });
+
+            const existing = comments.find(
+              c => c.user.type === 'Bot' && c.body.includes(marker)
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body
+              });
+            }
+
+  risk-gate:
+    name: Risk Gate
+    runs-on: ubuntu-latest
+    needs: analyze-pr-diff
+    if: ${{ github.event_name == 'pull_request' }}
+
+    steps:
+      - name: Fail on high-risk findings
+        shell: bash
+        env:
+          RISK: ${{ needs.analyze-pr-diff.outputs.overall_risk }}
+          CONFIDENCE: ${{ needs.analyze-pr-diff.outputs.confidence }}
+        run: |
+          set -euo pipefail
+
+          case "$RISK" in
+            low|medium|high)
+              ;;
+            *)
+              echo "Invalid or missing risk value: '$RISK'."
+              exit 1
+              ;;
+          esac
+
+          if ! awk -v c="$CONFIDENCE" \
+            'BEGIN {
+              if (c !~ /^[0-9]+([.][0-9]+)?$/ || c < 0 || c > 1) exit 1
+            }'; then
+            echo "Invalid or missing confidence value: '$CONFIDENCE'."
+            exit 1
+          fi
+
+          if [ "$RISK" = "high" ]; then
+            echo "High-risk changes detected with confidence=$CONFIDENCE."
+            echo "Human review is required."
+            exit 1
+          fi
+
+          echo "Risk gate passed with risk='$RISK' confidence='$CONFIDENCE'."
