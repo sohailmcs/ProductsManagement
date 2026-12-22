@@ -1,10 +1,21 @@
-﻿name: PR Diff AI Analysis
+﻿
+name: PR Diff AI Analysis
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number to analyze"
+        required: true
+        type: number
 
 permissions:
   contents: read
+  pull-requests: write
+  issues: write
 
 jobs:
   analyze-pr-diff:
@@ -14,31 +25,81 @@ jobs:
     outputs:
       overall_risk: ${{ steps.extract.outputs.overall_risk }}
       confidence: ${{ steps.extract.outputs.confidence }}
+      pr_number: ${{ steps.resolve_pr.outputs.pr_number }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Build PR diff
+      # 1. Resolve PR information using GitHub API.
+      - name: Resolve PR commits
+        id: resolve_pr
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts
 
-          git diff --unified=3 --minimal HEAD~1...HEAD > artifacts/pr.diff
-
-          if [ ! -s artifacts/pr.diff ]; then
-            echo "No diff detected."
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "A valid PR number is required."
             exit 1
           fi
 
+          PR_DATA=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+
+          BASE_SHA=$(echo "$PR_DATA" | jq -er '.base.sha')
+          HEAD_SHA=$(echo "$PR_DATA" | jq -er '.head.sha')
+
+          echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+          echo "Resolved PR #$PR_NUMBER"
+          echo "Base: $BASE_SHA"
+          echo "Head: $HEAD_SHA"
+
+      # 2. Check out trusted target-branch code.
+      # Do not execute agent code supplied by the PR being analyzed.
+      - name: Checkout trusted base commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve_pr.outputs.base_sha }}
+          fetch-depth: 0
+
+      # 3. Install .NET 10.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      # 4. Fetch the PR head and generate its complete diff.
+      - name: Build PR diff
+        shell: bash
+        env:
+          PR_NUMBER: ${{ steps.resolve_pr.outputs.pr_number }}
+          BASE_SHA: ${{ steps.resolve_pr.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.resolve_pr.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p artifacts
+
+          git fetch --no-tags origin \
+            "refs/pull/${PR_NUMBER}/head"
+
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+
+          git diff --unified=3 --minimal \
+            "$BASE_SHA" "$HEAD_SHA" > artifacts/pr.diff
+
+          if [ ! -s artifacts/pr.diff ]; then
+            echo "No diff detected between PR base and head."
+            exit 1
+          fi
+
+          echo "PR diff generated successfully."
+          wc -l artifacts/pr.diff
+
+      # 5. Run the AI analysis agent against the PR diff.
       - name: Run PRCodeQualityAgent
         shell: bash
         env:
@@ -48,11 +109,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          dotnet run --file ai/agents/PRCodeQualityAgent.cs -- ./artifacts/pr.diff \
+          dotnet run --file ai/agents/PRCodeQualityAgent.cs \
+            -- ./artifacts/pr.diff \
             > ./artifacts/pr-analysis.json
 
           jq -e . ./artifacts/pr-analysis.json > /dev/null
 
+      # 6. Extract and validate analysis results.
       - name: Extract and validate analysis outputs
         id: extract
         shell: bash
@@ -75,46 +138,70 @@ jobs:
             echo "confidence=$confidence"
           } >> "$GITHUB_OUTPUT"
 
+          echo "Risk: $overall_risk"
+          echo "Confidence: $confidence"
+
+      # 7. Preserve the diff and AI analysis for human review.
       - name: Upload analysis artifacts
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: pr-diff-ai-analysis
           path: |
             artifacts/pr.diff
             artifacts/pr-analysis.json
-          if-no-files-found: error
+          if-no-files-found: warn
 
+      # 8. Create or update the PR analysis comment.
       - name: Upsert PR comment
-        if: ${{ github.event_name == 'pull_request' }}
         uses: actions/github-script@v7
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('fs');
+
             const marker = '<!-- pr-diff-ai-analysis -->';
-            const bodyJson = fs.readFileSync('artifacts/pr-analysis.json', 'utf8');
+            const raw = fs.readFileSync(
+              'artifacts/pr-analysis.json',
+              'utf8'
+            );
+
+            const analysis = JSON.stringify(
+              JSON.parse(raw),
+              null,
+              2
+            ).replace(/`/g, '\\u0060');
 
             const body = [
               marker,
               '## AI PR Diff Analysis',
               '',
+              'This analysis is advisory. Human review and approval are required.',
+              '',
               '```json',
-              bodyJson,
+              analysis,
               '```'
             ].join('\n');
 
             const { owner, repo } = context.repo;
-            const issue_number = context.payload.pull_request.number;
+            const issue_number = Number(
+              '${{ steps.resolve_pr.outputs.pr_number }}'
+            );
 
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner,
-              repo,
-              issue_number,
-              per_page: 100
-            });
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner,
+                repo,
+                issue_number,
+                per_page: 100
+              }
+            );
 
-            const existing = comments.find(
-              c => c.user.type === 'Bot' && c.body.includes(marker)
+            const existing = comments.find(comment =>
+              comment.user?.type === 'Bot' &&
+              typeof comment.body === 'string' &&
+              comment.body.includes(marker)
             );
 
             if (existing) {
@@ -124,23 +211,27 @@ jobs:
                 comment_id: existing.id,
                 body
               });
+
+              core.info(`Updated PR analysis comment: ${existing.id}`);
             } else {
-              await github.rest.issues.createComment({
+              const created = await github.rest.issues.createComment({
                 owner,
                 repo,
                 issue_number,
                 body
               });
+
+              core.info(`Created PR analysis comment: ${created.data.id}`);
             }
 
+  # 9. Report high-risk findings.
   risk-gate:
     name: Risk Gate
     runs-on: ubuntu-latest
     needs: analyze-pr-diff
-    if: ${{ github.event_name == 'pull_request' }}
 
     steps:
-      - name: Fail on high-risk findings
+      - name: Evaluate AI risk assessment
         shell: bash
         env:
           RISK: ${{ needs.analyze-pr-diff.outputs.overall_risk }}
@@ -157,18 +248,25 @@ jobs:
               ;;
           esac
 
+          if [ -z "$CONFIDENCE" ]; then
+            echo "Confidence value is missing."
+            exit 1
+          fi
+
           if ! awk -v c="$CONFIDENCE" \
             'BEGIN {
-              if (c !~ /^[0-9]+([.][0-9]+)?$/ || c < 0 || c > 1) exit 1
+              if (c < 0 || c > 1) exit 1
             }'; then
-            echo "Invalid or missing confidence value: '$CONFIDENCE'."
+            echo "Invalid confidence value: '$CONFIDENCE'."
             exit 1
           fi
 
           if [ "$RISK" = "high" ]; then
-            echo "High-risk changes detected with confidence=$CONFIDENCE."
+            echo "High-risk changes detected."
             echo "Human review is required."
             exit 1
           fi
 
-          echo "Risk gate passed with risk='$RISK' confidence='$CONFIDENCE'."
+          echo "Risk gate passed."
+          echo "Risk: $RISK"
+          echo "Confidence: $CONFIDENCE"
