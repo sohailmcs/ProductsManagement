@@ -73,12 +73,6 @@ public class ProductsController : ControllerBase
         ProductRequestDto request)
     {
         var existingProduct = await _productService.GetByIdAsync(id);
-
-        if (existingProduct is null)
-        {
-            return NotFound();
-        }
-
         existingProduct.Name = request.Name;
         existingProduct.Description = request.Description;
         existingProduct.Price = request.Price;
