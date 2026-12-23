@@ -1,0 +1,319 @@
+name: Products Management CD - Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_sha:
+        description: "Git commit SHA of the CI image to deploy"
+        required: true
+        type: string
+        default: "6684d105dc2825d68f2493f78921431f60c034a7"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: products-management-production
+  cancel-in-progress: false
+
+jobs:
+  plan-production:
+    name: Preview Production Infrastructure Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate image SHA
+        env:
+          IMAGE_SHA: ${{ inputs.image_sha }}
+        run: |
+          if [[ ! "$IMAGE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid image SHA. Expected 40 hexadecimal characters."
+            exit 1
+          fi
+
+      - name: Login to Azure using OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify CI image exists in ACR
+        env:
+          IMAGE_SHA: ${{ inputs.image_sha }}
+        run: |
+          az acr repository show \
+            --name productsmanagementdev \
+            --image "products-management-api:${IMAGE_SHA}" \
+            --query name \
+            --output tsv
+
+      - name: Build Production deployment parameters
+        env:
+          SQL_ADMIN_PASSWORD_PRODUCTION: ${{ secrets.SQL_ADMIN_PASSWORD_PRODUCTION }}
+          IMAGE_SHA: ${{ inputs.image_sha }}
+        run: |
+          test -n "$SQL_ADMIN_PASSWORD_PRODUCTION"
+
+          az bicep build-params \
+            --file infra/parameters/production.bicepparam \
+            --outfile production.parameters.json
+
+          OUTBOUND_IPS=$(az webapp show \
+            --resource-group rg-productsmanagement-production \
+            --name web-productsmanagement-production-87958 \
+            --query possibleOutboundIpAddresses \
+            --output tsv)
+
+          export OUTBOUND_IPS
+
+          python - <<'PY'
+          import json
+          import os
+
+          path = "production.parameters.json"
+
+          with open(path, encoding="utf-8") as file:
+              parameters = json.load(file)
+
+          values = parameters["parameters"]
+          values["dockerImage"]["value"] = (
+              "products-management-api:" + os.environ["IMAGE_SHA"]
+          )
+
+          ips = [
+              ip.strip()
+              for ip in os.environ["OUTBOUND_IPS"].split(",")
+              if ip.strip()
+          ]
+
+          if not ips:
+              raise ValueError("No Production Web App outbound IPs were returned.")
+
+          values["productionWebAppOutboundIpAddresses"] = {
+              "value": ips
+          }
+
+          with open(path, "w", encoding="utf-8") as file:
+              json.dump(parameters, file, indent=2)
+
+          print(f"Prepared image SHA and {len(ips)} outbound IP addresses.")
+          PY
+
+      - name: Preview Production infrastructure changes
+        run: |
+          az deployment group what-if \
+            --resource-group rg-productsmanagement-production \
+            --name "productsmanagement-production-${GITHUB_RUN_ID}" \
+            --template-file infra/production.bicep \
+            --parameters @production.parameters.json \
+            --mode Incremental \
+            --result-format FullResourcePayloads \
+            --no-pretty-print \
+            --output json > production-whatif.json
+
+      - name: Publish Production What-If report
+        env:
+          IMAGE_SHA: ${{ inputs.image_sha }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+
+          with open("production-whatif.json", encoding="utf-8") as file:
+              result = json.load(file)
+
+          properties = result.get("properties") or {}
+          changes = result.get("changes")
+
+          if changes is None:
+              changes = properties.get("changes")
+
+          if not isinstance(changes, list):
+              raise ValueError("Unexpected What-If JSON structure.")
+
+          summary = [
+              "# Production Infrastructure What-If Review",
+              "",
+              f"- **Image SHA:** `{os.environ['IMAGE_SHA']}`",
+              "- **Resource group:** `rg-productsmanagement-production`",
+              "- **Deployment mode:** Incremental",
+              "",
+              "| Change type | Resource ID |",
+              "|---|---|",
+          ]
+
+          for change in changes:
+              summary.append(
+                  f"| {change.get('changeType', 'Unknown')} "
+                  f"| `{change.get('resourceId', 'Unknown')}` |"
+              )
+
+          if not changes:
+              summary.append("| No resource changes | - |")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
+              file.write("\n".join(summary) + "\n")
+          PY
+
+      - name: Upload Production What-If report
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-whatif-${{ inputs.image_sha }}
+          path: production-whatif.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove temporary parameter file
+        if: always()
+        run: rm -f production.parameters.json
+
+  deploy-production:
+    name: Deploy Application and Infrastructure to Production
+    needs: plan-production
+    environment:
+      name: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to Azure using OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify CI image exists in ACR
+        env:
+          IMAGE_SHA: ${{ inputs.image_sha }}
+        run: |
+          az acr repository show \
+            --name productsmanagementdev \
+            --image "products-management-api:${IMAGE_SHA}" \
+            --query name \
+            --output tsv
+
+      - name: Build Production deployment parameters
+        env:
+          SQL_ADMIN_PASSWORD_PRODUCTION: ${{ secrets.SQL_ADMIN_PASSWORD_PRODUCTION }}
+          IMAGE_SHA: ${{ inputs.image_sha }}
+        run: |
+          test -n "$SQL_ADMIN_PASSWORD_PRODUCTION"
+
+          az bicep build-params \
+            --file infra/parameters/production.bicepparam \
+            --outfile production.parameters.json
+
+          OUTBOUND_IPS=$(az webapp show \
+            --resource-group rg-productsmanagement-production \
+            --name web-productsmanagement-production-87958 \
+            --query possibleOutboundIpAddresses \
+            --output tsv)
+
+          export OUTBOUND_IPS
+
+          python - <<'PY'
+          import json
+          import os
+
+          path = "production.parameters.json"
+
+          with open(path, encoding="utf-8") as file:
+              parameters = json.load(file)
+
+          values = parameters["parameters"]
+          values["dockerImage"]["value"] = (
+              "products-management-api:" + os.environ["IMAGE_SHA"]
+          )
+
+          ips = [
+              ip.strip()
+              for ip in os.environ["OUTBOUND_IPS"].split(",")
+              if ip.strip()
+          ]
+
+          if not ips:
+              raise ValueError("No Production Web App outbound IPs were returned.")
+
+          values["productionWebAppOutboundIpAddresses"] = {
+              "value": ips
+          }
+
+          with open(path, "w", encoding="utf-8") as file:
+              json.dump(parameters, file, indent=2)
+
+          print(f"Prepared image SHA and {len(ips)} outbound IP addresses.")
+          PY
+
+      - name: Deploy Production infrastructure
+        run: |
+          az deployment group create \
+            --resource-group rg-productsmanagement-production \
+            --name "productsmanagement-production-${GITHUB_RUN_ID}" \
+            --template-file infra/production.bicep \
+            --parameters @production.parameters.json \
+            --mode Incremental \
+            --output table
+
+      - name: Restart Production Web App
+        run: |
+          az webapp restart \
+            --resource-group rg-productsmanagement-production \
+            --name web-productsmanagement-production-87958
+
+      - name: Verify deployed image
+        env:
+          IMAGE_SHA: ${{ inputs.image_sha }}
+        run: |
+          EXPECTED_IMAGE="DOCKER|productsmanagementdev.azurecr.io/products-management-api:${IMAGE_SHA}"
+
+          ACTUAL_IMAGE=$(az webapp config show \
+            --resource-group rg-productsmanagement-production \
+            --name web-productsmanagement-production-87958 \
+            --query linuxFxVersion \
+            --output tsv)
+
+          echo "Expected: ${EXPECTED_IMAGE}"
+          echo "Actual:   ${ACTUAL_IMAGE}"
+
+          test "$ACTUAL_IMAGE" = "$EXPECTED_IMAGE"
+
+          MANAGED_IDENTITY_PULL=$(az webapp config show \
+            --resource-group rg-productsmanagement-production \
+            --name web-productsmanagement-production-87958 \
+            --query acrUseManagedIdentityCreds \
+            --output tsv)
+
+          test "$MANAGED_IDENTITY_PULL" = "true"
+
+      - name: Production HTTP smoke test
+        run: |
+          for attempt in {1..18}; do
+            STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+              https://web-productsmanagement-production-87958.azurewebsites.net/api/products || true)
+
+            echo "Attempt ${attempt}: HTTP ${STATUS}"
+
+            if [ "$STATUS" = "200" ]; then
+              echo "Production deployment health check passed."
+              exit 0
+            fi
+
+            sleep 10
+          done
+
+          echo "Production deployment health check failed."
+          exit 1
+
+      - name: Remove temporary parameter file
+        if: always()
+        run: rm -f production.parameters.json
