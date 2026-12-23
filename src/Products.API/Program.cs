@@ -25,12 +25,18 @@ builder.Services.AddScoped<IProductRepository, ProductRepository>();
 builder.Services.AddScoped<IProductService, ProductService>();
 var app = builder.Build();
 
-using (var scope = app.Services.CreateScope())
+var applyMigrationsOnStartup =
+    app.Configuration.GetValue<bool?>(
+        "Database:ApplyMigrationsOnStartup") ?? true;
+
+if (applyMigrationsOnStartup)
 {
+    using var scope = app.Services.CreateScope();
+
     var dbContext = scope.ServiceProvider
         .GetRequiredService<ProductsDbContext>();
 
-    if (dbContext.Database.IsRelational())
+    if (dbContext.Database.IsRelational() && builder.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup", true))
     {
         dbContext.Database.Migrate();
     }
