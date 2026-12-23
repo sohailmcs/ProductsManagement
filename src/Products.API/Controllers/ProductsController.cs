@@ -73,6 +73,10 @@ public class ProductsController : ControllerBase
         ProductRequestDto request)
     {
         var existingProduct = await _productService.GetByIdAsync(id);
+        if (existingProduct is null)
+        {
+            return NotFound();
+        }
         existingProduct.Name = request.Name;
         existingProduct.Description = request.Description;
         existingProduct.Price = request.Price;
@@ -99,5 +103,22 @@ public class ProductsController : ControllerBase
         return NoContent();
     }
 
+    [HttpGet("low-stock")]
+    public async Task<ActionResult<IReadOnlyList<ProductResponseDto>>> GetLowStock(
+        [FromQuery] int threshold = 10)
+    {
+        if (threshold < 0)
+        {
+            return BadRequest("Threshold cannot be negative.");
+        }
+
+        var products = await _productService.GetLowStockAsync(threshold);
+
+        var response = products
+            .Select(product => product.ToResponseDto())
+            .ToList();
+
+        return Ok(response);
+    }
 
 }
